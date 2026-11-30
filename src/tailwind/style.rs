@@ -873,6 +873,12 @@ fn text(out: &mut Decls, t: &nsh_core::TextStyle, d: &nsh_core::TextStyle) {
     out.diff("textAlign", &t.text_align, &d.text_align, |v| {
         some(v, keyword)
     });
+    out.diff("textIndent", &t.text_indent, &d.text_indent, |v| {
+        some(v, |v| num(*v))
+    });
+    out.diff("textIndent", &t.text_indent_em, &d.text_indent_em, |v| {
+        some(v, |v| format!("{}em", num(*v)))
+    });
     out.diff("fontFamily", &t.font_family, &d.font_family, |v| {
         some(v, |f| format!("{:?}", &*f.name()))
     });
