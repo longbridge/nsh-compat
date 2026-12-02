@@ -262,7 +262,7 @@ use nsh_core::{
     TextLink, TouchEvent, TouchPhase, TouchPoint, ViewKind,
     desktop::{DesktopCommand, Tray},
     geometry::{Bounds, DevicePixels, point, px, size},
-    keymap::{Key, KeyMatch, Keymap, Keystroke, Modifiers},
+    keymap::{Key, KeyFocus, KeyMatch, Keymap, Keystroke, Modifiers, typed_payload},
     platform::{Environment, Idiom, Os},
     tailwind::state::{self, FOCUSED},
 };
@@ -750,7 +750,16 @@ impl Views {
                     EventPayload::Value(id),
                 ));
             }
-            KeyMatch::None => {}
+            // A key no binding took types its character on the US layout
+            // (Shift's too) for a binding of typed characters (typeahead),
+            // as the platforms give the layout's.
+            KeyMatch::None => {
+                if let Key::Char(c) = stroke.key
+                    && self.key_typed(c, m, os)
+                {
+                    return;
+                }
+            }
         }
         if stroke.key == Key::Tab && plain && tabs {
             self.tab(m.shift);
@@ -783,6 +792,28 @@ impl Views {
         if stroke.key == Key::Escape && plain && !m.shift && self.back_target() != Back::Nothing {
             self.go_back(true);
         }
+    }
+
+    /// Reports the text key `c` types with `modifiers` held (Shift's
+    /// character with Shift) to the binding of typed characters that takes
+    /// it (`Keymap::find_typed`), as `nsh test`'s keyboard does; whether
+    /// one did (the key is consumed).
+    fn key_typed(&mut self, c: char, modifiers: Modifiers, os: Os) -> bool {
+        let text = if modifiers.shift { shifted(c) } else { c }.to_string();
+        let mut focus = KeyFocus::default();
+        focus.editing = self.editing();
+        let apple = matches!(os, Os::MacOs | Os::Ios);
+        let found = self.keymap.as_ref().map_or(KeyMatch::None, |k| {
+            k.find_typed(ROOT, &text, modifiers, focus, false, apple)
+        });
+        if let Some(id) = found.fired() {
+            self.reports.push(Report::Event(
+                ROOT,
+                EventKind::KeyCommand,
+                typed_payload(id, &text),
+            ));
+        }
+        found.consumed()
     }
 
     /// The text of input `id` as the user edits it: the value the app last
