@@ -947,6 +947,9 @@ fn text(out: &mut Decls, t: &nsh_core::TextStyle, d: &nsh_core::TextStyle) {
         &d.shadow_radius,
         |v| some(v, |v| num(*v)),
     );
+    out.diff("fontSmoothing", &t.font_smoothing, &d.font_smoothing, |v| {
+        some(v, keyword)
+    });
     out.diff("fontVariant", &t.font_variant, &d.font_variant, |v| {
         some(v, |f| {
             let names = [
