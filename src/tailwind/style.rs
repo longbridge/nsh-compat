@@ -804,6 +804,10 @@ fn view(out: &mut Decls, style: &Style, default: &Style) {
                 nsh_core::VerticalAlign::TextTop => "text-top",
                 nsh_core::VerticalAlign::TextBottom => "text-bottom",
                 nsh_core::VerticalAlign::Middle => "middle",
+                nsh_core::VerticalAlign::Sub => "sub",
+                nsh_core::VerticalAlign::Super => "super",
+                nsh_core::VerticalAlign::Length(l) => return num(l.0),
+                nsh_core::VerticalAlign::Percent(p) => return format!("{}%", p.0 * 100.0),
             }
             .into()
         },
