@@ -798,16 +798,14 @@ fn view(out: &mut Decls, style: &Style, default: &Style) {
         "verticalAlign",
         &style.vertical_align,
         &default.vertical_align,
-        |v| {
-            match v {
-                nsh_core::VerticalAlign::Baseline => "baseline".into(),
-                nsh_core::VerticalAlign::TextTop => "text-top".into(),
-                nsh_core::VerticalAlign::TextBottom => "text-bottom".into(),
-                nsh_core::VerticalAlign::Middle => "middle".into(),
-                nsh_core::VerticalAlign::Sub => "sub".into(),
-                nsh_core::VerticalAlign::Super => "super".into(),
-                other => format!("{other:?}"),
-            }
+        |v| match v {
+            nsh_core::VerticalAlign::Baseline => "baseline".into(),
+            nsh_core::VerticalAlign::TextTop => "text-top".into(),
+            nsh_core::VerticalAlign::TextBottom => "text-bottom".into(),
+            nsh_core::VerticalAlign::Middle => "middle".into(),
+            nsh_core::VerticalAlign::Sub => "sub".into(),
+            nsh_core::VerticalAlign::Super => "super".into(),
+            other => format!("{other:?}"),
         },
     );
     out.diff("direction", &style.direction, &default.direction, |v| {
