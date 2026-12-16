@@ -340,6 +340,8 @@ impl Mounted {
                 out.put("contentInset", insets(&b.content_inset));
                 #[cfg(nsh_has_scrollbar_inset)]
                 out.put("scrollbarInset", insets(&b.scrollbar_inset));
+                #[cfg(nsh_has_fading_edge)]
+                out.put("fadingEdgeLength", fading_edge(&b.fading_edge));
                 out.put(
                     "keyboardShouldPersistTaps",
                     match b.keyboard_taps {
@@ -1026,6 +1028,16 @@ fn insets(e: &EdgeInsets) -> String {
         ("bottom", e.bottom),
         ("left", e.left),
     ] {
+        o.opt(name, (v.0 != 0.0).then(|| num(v)));
+    }
+    o.done()
+}
+
+/// A scroll view's `fadingEdgeLength`, its ends that fade: `{}` for none.
+#[cfg(nsh_has_fading_edge)]
+fn fading_edge(f: &nsh_core::FadingEdge) -> String {
+    let mut o = Object::default();
+    for (name, v) in [("start", f.start), ("end", f.end)] {
         o.opt(name, (v.0 != 0.0).then(|| num(v)));
     }
     o.done()
