@@ -22,6 +22,7 @@
 //! have nothing to check.
 
 mod apps;
+#[cfg(test)]
 mod compare;
 mod coverage;
 mod drawing;
@@ -39,6 +40,8 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+
+use nsh_js::surface::{self as rules, is_closed};
 
 /// This repository.
 fn compat_dir() -> PathBuf {
@@ -139,39 +142,15 @@ fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap().replace("\r\n", "\n")
 }
 
-/// The entries of `closed.txt`: one per line, `<entry> -- <reason>`, where
-/// an entry is what a break reported by `compare` starts with: `[<module>]
-/// <path>` (a name of `runtime.txt`), `<file>: <Name>` or `<file>:
-/// <Name>.<member>` (a declaration of `types/`), `tailwind <class>`, or
-/// `<file>` (all of it). It closes the name and everything under it.
-fn closed(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|l| {
-            let (entry, reason) = l
-                .split_once(" -- ")
-                .unwrap_or_else(|| panic!("closed.txt: `{l}` has no ` -- <reason>`"));
-            assert!(!reason.trim().is_empty(), "closed.txt: `{l}` has no reason");
-            entry.trim().to_owned()
-        })
-        .collect()
-}
-
-/// The entries of this repository's `closed.txt`.
+/// The entries of this repository's `closed.txt`, as [`rules::closed`]
+/// reads them: each closes what a break starts with.
 fn closed_entries() -> Vec<String> {
-    closed(
+    rules::closed(
         &std::fs::read(compat_dir().join("closed.txt"))
             .map(text)
             .unwrap_or_default(),
     )
-}
-
-/// Whether `entry` closes the break `b`: the break is about the entry or a
-/// member of it (`a` closes `a.b` and `a#.m`, not `ab`).
-fn is_closed(entry: &str, b: &str) -> bool {
-    b.strip_prefix(entry)
-        .is_some_and(|rest| rest.starts_with([':', '.', '#', '/', ' ']))
+    .unwrap_or_else(|e| panic!("closed.txt: {e}"))
 }
 
 /// What the release record `base` (its files) offered that `runtime` and
@@ -187,7 +166,7 @@ fn record_breaks(
     let mut breaks = Vec::new();
     if let Some(base_runtime) = base.get("runtime.txt") {
         let base_runtime = text(base_runtime.clone());
-        for b in compare::runtime(&base_runtime, runtime)
+        for b in rules::runtime(&base_runtime, runtime)
             .iter()
             .filter(|b| open(b))
         {
@@ -198,10 +177,7 @@ fn record_breaks(
         .iter()
         .filter_map(|(p, bytes)| Some((p.strip_prefix("types/")?.to_owned(), text(bytes.clone()))))
         .collect();
-    for b in compare::types(&base_types, types)
-        .iter()
-        .filter(|b| open(b))
-    {
+    for b in rules::types(&base_types, types).iter().filter(|b| open(b)) {
         breaks.push(format!("types {b}"));
     }
     breaks
@@ -495,7 +471,8 @@ pub fn checkout_apps_run() -> Result<(), String> {
 }
 
 /// Everything a recorded release offered is still offered, by the rules of
-/// `compare` (and the Tailwind record's), less `closed.txt`.
+/// NSH's comparison (`nsh_js::surface`; the Tailwind record's its own),
+/// less `closed.txt`.
 pub fn nothing_released_is_removed() -> Result<(), String> {
     let releases = releases();
     if releases.is_empty() {
@@ -683,7 +660,8 @@ mod tests {
                 "types nsh/index.d.ts: removed"
             ]
         );
-        let closed = closed("# closed\n[nsh] Text -- unsafe\nnsh/index.d.ts -- unsafe\n");
+        let closed =
+            rules::closed("# closed\n[nsh] Text -- unsafe\nnsh/index.d.ts -- unsafe\n").unwrap();
         assert!(record_breaks(&base, fewer, &[], &closed).is_empty());
         assert!(!is_closed("[nsh] Text", "[nsh] TextInput: removed"));
         assert!(is_closed("[nsh] Text", "[nsh] Text#.m: removed"));
@@ -694,7 +672,7 @@ mod tests {
     #[test]
     fn declarations_are_understood() {
         for (path, text) in surface::types() {
-            for (name, d) in compare::declarations(&text) {
+            for (name, d) in rules::declarations(&text) {
                 if matches!(d.kind, "interface" | "class") {
                     assert!(
                         d.members.keys().all(|k| !k.is_empty()),

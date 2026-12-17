@@ -57,7 +57,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{apps, compare, text};
+use nsh_js::surface as rules;
+
+use super::{apps, text};
 
 /// The interfaces of the style keys.
 const STYLES: &[&str] = &[
@@ -111,7 +113,7 @@ fn items(runtime: &str, types: &[(String, String)]) -> (BTreeSet<String>, HashSe
     let declared: HashSet<String> = types
         .iter()
         .find(|(p, _)| p == "nsh/globals.d.ts")
-        .map(|(_, d)| compare::declarations(d))
+        .map(|(_, d)| rules::declarations(d))
         .unwrap_or_default()
         .into_iter()
         .filter(|(_, d)| d.kind != "interface" && d.kind != "type")
@@ -141,7 +143,7 @@ fn items(runtime: &str, types: &[(String, String)]) -> (BTreeSet<String>, HashSe
     // The names of the host props (no platform's), which components
     // declaring them pass on as they are.
     let mut host_props = HashSet::new();
-    for (name, d) in compare::declarations(host) {
+    for (name, d) in rules::declarations(host) {
         if d.kind != "interface" {
             continue;
         }
@@ -176,7 +178,7 @@ fn items(runtime: &str, types: &[(String, String)]) -> (BTreeSet<String>, HashSe
             continue;
         };
         let module = module.strip_suffix("/index").unwrap_or(module);
-        for (name, d) in compare::declarations(text) {
+        for (name, d) in rules::declarations(text) {
             let Some(component) = name.strip_suffix("Props") else {
                 continue;
             };

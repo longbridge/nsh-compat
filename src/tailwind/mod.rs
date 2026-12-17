@@ -1172,7 +1172,8 @@ fn tailwind_breaks_are_reported() {
             "tailwind p-4: changed (padding: 16 → padding: 17)",
         ]
     );
-    let closed = super::closed("tailwind bg-red-500 -- unsafe\ntailwind p -- not p-4\n");
+    let closed =
+        nsh_js::surface::closed("tailwind bg-red-500 -- unsafe\ntailwind p -- not p-4\n").unwrap();
     assert_eq!(
         breaks_with(&base, &now, &closed, &none),
         ["tailwind p-4: changed (padding: 16 → padding: 17)"]
