@@ -103,9 +103,9 @@ fn run(host: &nsh_js::Host, imports: &str, body: &str) -> String {
         "import {{ text as __text }} from \"nsh:rt\";\n{imports}\n{WALK}\n{body}\n__text(lines.join(\"\\n\"));"
     ))
     .unwrap_or_else(|e| panic!("{e}\n{imports}"));
-    let mut ops = Vec::new();
-    host.take_ops(&mut ops);
-    ops.into_iter()
+    host.take_ops()
+        .ops
+        .into_iter()
         .find_map(|op| match op {
             nsh_core::Op::CreateText { text, .. } => Some(text.to_string()),
             _ => None,
