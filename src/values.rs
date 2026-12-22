@@ -667,7 +667,7 @@ impl Mounted {
         #[cfg(nsh_has_clip_path)]
         out.put(
             "clipPath",
-            effects.clip_path.map_or("none".into(), clip_inset),
+            effects.clip_path.as_ref().map_or("none".into(), clip_path),
         );
         out.put("mixBlendMode", s.blend_mode.name().into());
         out.put("outlineWidth", num(s.outline.width));
@@ -989,29 +989,65 @@ fn glass_effect(s: &ViewStyle) -> String {
     s.glass_effect.name().into()
 }
 
-/// `clipPath`: `inset(<top> <right> <bottom> <left> round <top-left>
-/// <top-right> <bottom-right> <bottom-left>)`, every edge and corner
-/// written out; an edge of both a length and a percentage as
-/// `calc(<length> + <percentage>)`.
+/// `clipPath`: an `inset()`, or `polygon(<fill rule>, <x> <y>, …)` with its
+/// fill rule always written out.
+#[cfg(nsh_has_clip_polygon)]
+fn clip_path(c: &nsh_core::ClipPath) -> String {
+    use nsh_core::{ClipPath, canvas::FillRule};
+    match c {
+        ClipPath::Inset(c) => clip_inset(c),
+        ClipPath::Polygon {
+            fill_rule, points, ..
+        } => {
+            let rule = match fill_rule {
+                FillRule::NonZero => "nonzero",
+                FillRule::EvenOdd => "evenodd",
+            };
+            let points = points.iter().map(|(f, o)| {
+                format!(
+                    "{} {}",
+                    length_percentage(o.x, f.x),
+                    length_percentage(o.y, f.y)
+                )
+            });
+            format!("polygon({rule}, {})", list(points))
+        }
+        other => unreachable!("a clip path this checker does not know: {other:?}"),
+    }
+}
+
+#[cfg(all(nsh_has_clip_path, not(nsh_has_clip_polygon)))]
+fn clip_path(c: &nsh_core::ClipInset) -> String {
+    clip_inset(c)
+}
+
+/// `inset(<top> <right> <bottom> <left> round <top-left> <top-right>
+/// <bottom-right> <bottom-left>)`, every edge and corner written out.
 #[cfg(nsh_has_clip_path)]
-fn clip_inset(c: nsh_core::ClipInset) -> String {
-    let edge = |points: Points, fraction: Percentage| match (points.0 != 0.0, fraction.0 != 0.0) {
-        (true, true) => format!("calc({} + {}%)", num(points), num(fraction.0 * 100.0)),
-        (false, true) => format!("{}%", num(fraction.0 * 100.0)),
-        _ => num(points),
-    };
+fn clip_inset(c: &nsh_core::ClipInset) -> String {
     let (o, f, r) = (c.offsets, c.fractions, c.radii);
     format!(
         "inset({} {} {} {} round {} {} {} {})",
-        edge(o.top, f.top),
-        edge(o.right, f.right),
-        edge(o.bottom, f.bottom),
-        edge(o.left, f.left),
+        length_percentage(o.top, f.top),
+        length_percentage(o.right, f.right),
+        length_percentage(o.bottom, f.bottom),
+        length_percentage(o.left, f.left),
         num(r.top_left),
         num(r.top_right),
         num(r.bottom_right),
         num(r.bottom_left),
     )
+}
+
+/// A length and a percentage added up: `calc(<length> + <percentage>)` when
+/// it has both.
+#[cfg(nsh_has_clip_path)]
+fn length_percentage(points: Points, fraction: Percentage) -> String {
+    match (points.0 != 0.0, fraction.0 != 0.0) {
+        (true, true) => format!("calc({} + {}%)", num(points), num(fraction.0 * 100.0)),
+        (false, true) => format!("{}%", num(fraction.0 * 100.0)),
+        _ => num(points),
+    }
 }
 
 /// `{ width, height }`: both members are required.

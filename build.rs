@@ -19,6 +19,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(nsh_has_select_text_on_focus)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_paste_max_size)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_clip_path)");
+    println!("cargo:rustc-check-cfg=cfg(nsh_has_clip_polygon)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_pan_edge)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_allow_origin)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_webview_zoomable)");
@@ -121,5 +122,12 @@ fn main() {
         .is_ok()
     {
         println!("cargo:rustc-cfg=nsh_has_clip_path");
+    }
+    // `ClipPath` took the place of a lone `ClipInset` with `polygon()`.
+    if Style::default()
+        .set("clipPath", StyleValue::Str("polygon(0 0, 1px 0, 0 1px)"))
+        .is_ok()
+    {
+        println!("cargo:rustc-cfg=nsh_has_clip_polygon");
     }
 }
