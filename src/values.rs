@@ -653,6 +653,15 @@ impl Mounted {
             "backgroundImage",
             or_none(list(effects.background_images.iter().map(gradient))),
         );
+        out.put(
+            "backgroundClip",
+            if effects.background_clip_text {
+                "text"
+            } else {
+                "border-box"
+            }
+            .into(),
+        );
         out.put("filter", filters(&effects.filters));
         out.put("backdropFilter", filters(&effects.backdrop_filters));
         out.put("glassEffect", glass_effect(&s));

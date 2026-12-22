@@ -721,6 +721,12 @@ fn view(out: &mut Decls, style: &Style, default: &Style) {
         &none.background_images,
         |l| gradients(l),
     );
+    out.diff(
+        "backgroundClip",
+        &effects.background_clip_text,
+        &none.background_clip_text,
+        |text| if *text { "text" } else { "border-box" }.into(),
+    );
     out.diff("filter", &effects.filters, &none.filters, |l| filters(l));
     out.diff(
         "backdropFilter",
