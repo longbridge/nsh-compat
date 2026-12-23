@@ -893,6 +893,11 @@ fn text_style(t: &ResolvedTextStyle, out: &mut Out) {
         "fontFeatureSettings",
         t.font_feature_settings.css().to_string(),
     );
+    #[cfg(nsh_has_font_variations)]
+    out.put(
+        "fontVariationSettings",
+        t.font_variation_settings.css().to_string(),
+    );
 }
 
 /// Values by key.

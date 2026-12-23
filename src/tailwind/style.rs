@@ -1004,6 +1004,13 @@ fn text(out: &mut Decls, t: &nsh_core::TextStyle, d: &nsh_core::TextStyle) {
         &d.font_feature_settings,
         |v| some(v, |f| f.css().to_string()),
     );
+    #[cfg(nsh_has_font_variations)]
+    out.diff(
+        "fontVariationSettings",
+        &t.font_variation_settings,
+        &d.font_variation_settings,
+        |v| some(v, |f| f.css().to_string()),
+    );
     out.diff(
         "writingDirection",
         &t.writing_direction,
