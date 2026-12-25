@@ -336,6 +336,8 @@ impl Mounted {
                     out.put("smoothWheel", b.smooth_wheel.to_string());
                     out.put("wheelLineHeight", num(b.wheel_line_height));
                 }
+                #[cfg(nsh_has_wheel_momentum)]
+                out.put("wheelMomentum", b.wheel_momentum.to_string());
                 out.put("bounces", b.bounces.to_string());
                 out.put("contentInset", insets(&b.content_inset));
                 #[cfg(nsh_has_scrollbar_inset)]
