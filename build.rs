@@ -18,6 +18,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(nsh_has_header_background_on_scroll)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_header_title_align)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_select_text_on_focus)");
+    println!("cargo:rustc-check-cfg=cfg(nsh_has_spell_check)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_paste_max_size)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_clip_path)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_clip_polygon)");
@@ -67,6 +68,9 @@ fn main() {
     }
     if specs.iter().any(|spec| spec.name == "wheelMomentum") {
         println!("cargo:rustc-cfg=nsh_has_wheel_momentum");
+    }
+    if specs.iter().any(|spec| spec.name == "spellCheck") {
+        println!("cargo:rustc-cfg=nsh_has_spell_check");
     }
     if specs.iter().any(|spec| spec.name == "fadingEdgeLength") {
         println!("cargo:rustc-cfg=nsh_has_fading_edge");

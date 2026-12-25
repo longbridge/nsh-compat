@@ -378,6 +378,10 @@ impl Mounted {
                 out.put("returnKeyType", c.return_key.js_name().into());
                 out.put("autoCapitalize", c.auto_capitalize.js_name().into());
                 out.put("autoCorrect", c.auto_correct.to_string());
+                #[cfg(nsh_has_spell_check)]
+                if let Some(v) = c.spell_check {
+                    out.put("spellCheck", v.to_string());
+                }
                 out.put("multiline", c.multiline.to_string());
                 if let Some(v) = c.max_length {
                     out.put("maxLength", v.to_string());
