@@ -618,6 +618,13 @@ fn view(out: &mut Decls, style: &Style, default: &Style) {
         &d.continuous_corners,
         |c| if *c { "continuous" } else { "circular" }.into(),
     );
+    #[cfg(nsh_has_corner_shape)]
+    out.diff(
+        "cornerShape",
+        &v.corner_shape(),
+        &d.corner_shape(),
+        crate::values::corner_shape,
+    );
     let widths =
         |b: &nsh_core::geometry::Edges<Points>| [b.top, b.right, b.bottom, b.left].map(num);
     out.sides(

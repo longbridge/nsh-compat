@@ -576,6 +576,8 @@ impl Mounted {
             }
             .into(),
         );
+        #[cfg(nsh_has_corner_shape)]
+        out.put("cornerShape", corner_shape(&s.corner_shape()));
         let b = s.borders;
         let widths = b.widths.to_array();
         for (i, side) in ["Top", "Right", "Bottom", "Left"].into_iter().enumerate() {
@@ -1103,6 +1105,26 @@ fn bezier(e: [f32; 4]) -> String {
         num(e[2]),
         num(e[3])
     )
+}
+
+/// One spelling per shape, including the two limits. Other K values use
+/// their shortest round-trippable spelling, so nearby curves stay distinct.
+#[cfg(nsh_has_corner_shape)]
+pub(crate) fn corner_shape(shape: &nsh_core::CornerShape) -> String {
+    use nsh_core::CornerShape as Shape;
+    for (value, name) in [
+        (Shape::ROUND, "round"),
+        (Shape::SQUIRCLE, "squircle"),
+        (Shape::SQUARE, "square"),
+        (Shape::BEVEL, "bevel"),
+        (Shape::SCOOP, "scoop"),
+        (Shape::NOTCH, "notch"),
+    ] {
+        if *shape == value {
+            return name.into();
+        }
+    }
+    format!("superellipse({})", shape.exponent())
 }
 
 fn border_style(s: BorderStyle) -> &'static str {
@@ -1763,6 +1785,27 @@ fn windows_backdrop_values_set_and_clear() {
     assert!(!view.props().contains_key(key("macos.backdrop")));
     view.style.as_mut().unwrap().windows_backdrop = None;
     assert!(!view.props().contains_key(key("windows.backdrop")));
+}
+
+#[cfg(nsh_has_corner_shape)]
+#[test]
+fn corner_shapes_keep_custom_parameters_and_reset() {
+    use nsh_core::CornerShape as Shape;
+    let mut view = Mounted::default();
+    assert_eq!(view.styles(None)["cornerShape"], "round");
+    view.style = Some(Box::default());
+    for (shape, expected) in [
+        (Shape::SQUIRCLE, "squircle"),
+        (Shape::SQUARE, "square"),
+        (Shape::NOTCH, "notch"),
+        (Shape::SCOOP, "scoop"),
+        (Shape::BEVEL, "bevel"),
+        (Shape::superellipse(-1.75).unwrap(), "superellipse(-1.75)"),
+        (Shape::ROUND, "round"),
+    ] {
+        view.style.as_mut().unwrap().set_corner_shape(shape);
+        assert_eq!(view.styles(None)["cornerShape"], expected);
+    }
 }
 
 #[cfg(nsh_has_glass_tint)]
