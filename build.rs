@@ -12,6 +12,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(nsh_has_accessibility_description)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_scrollbar_inset)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_smooth_wheel)");
+    println!("cargo:rustc-check-cfg=cfg(nsh_has_wheel_momentum)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_fading_edge)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_header_shadow_visible)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_header_background_on_scroll)");
@@ -63,6 +64,9 @@ fn main() {
     }
     if specs.iter().any(|spec| spec.name == "smoothWheel") {
         println!("cargo:rustc-cfg=nsh_has_smooth_wheel");
+    }
+    if specs.iter().any(|spec| spec.name == "wheelMomentum") {
+        println!("cargo:rustc-cfg=nsh_has_wheel_momentum");
     }
     if specs.iter().any(|spec| spec.name == "fadingEdgeLength") {
         println!("cargo:rustc-cfg=nsh_has_fading_edge");
