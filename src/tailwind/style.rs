@@ -512,10 +512,18 @@ fn gradients(list: &[Gradient]) -> String {
                 ),
                 GradientKind::Radial { circle, size, x, y } => {
                     let size = match size {
-                        GradientSize::ClosestSide => "closest-side",
-                        GradientSize::ClosestCorner => "closest-corner",
-                        GradientSize::FarthestSide => "farthest-side",
-                        GradientSize::FarthestCorner => "farthest-corner",
+                        GradientSize::ClosestSide => "closest-side".to_owned(),
+                        GradientSize::ClosestCorner => "closest-corner".to_owned(),
+                        GradientSize::FarthestSide => "farthest-side".to_owned(),
+                        GradientSize::FarthestCorner => "farthest-corner".to_owned(),
+                        #[cfg(nsh_has_radial_radii)]
+                        GradientSize::Radii { x, y } => {
+                            if circle {
+                                definite(&x)
+                            } else {
+                                format!("{} {}", definite(&x), definite(&y))
+                            }
+                        }
                     };
                     let shape = if circle { "circle" } else { "ellipse" };
                     ("radial", format!("{shape} {size} {}", at(x, y)))

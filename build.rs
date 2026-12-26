@@ -21,6 +21,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(nsh_has_paste_max_size)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_clip_path)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_clip_polygon)");
+    println!("cargo:rustc-check-cfg=cfg(nsh_has_radial_radii)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_font_variations)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_pan_edge)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_allow_origin)");
@@ -134,6 +135,15 @@ fn main() {
         .is_ok()
     {
         println!("cargo:rustc-cfg=nsh_has_clip_polygon");
+    }
+    if Style::default()
+        .set(
+            "backgroundImage",
+            StyleValue::Str("radial-gradient(20px, red, blue)"),
+        )
+        .is_ok()
+    {
+        println!("cargo:rustc-cfg=nsh_has_radial_radii");
     }
     if Style::default()
         .set("fontVariationSettings", StyleValue::Str("'wdth' 75"))

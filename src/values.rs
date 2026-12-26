@@ -614,16 +614,12 @@ impl Mounted {
             let (_, _, options) = self.image.clone().unwrap_or_default();
             out.put("objectPosition", object_position(options.position));
         }
-        let origin = |o: DefiniteLength| match o {
-            DefiniteLength::Absolute(v) => num(v.to_points(REM_SIZE)),
-            DefiniteLength::Fraction(f) => format!("{}%", num(f.0 * 100.0)),
-        };
         out.put(
             "transformOrigin",
             format!(
                 "{} {} {}",
-                origin(s.transform_origin.x),
-                origin(s.transform_origin.y),
+                definite(s.transform_origin.x),
+                definite(s.transform_origin.y),
                 num(s.transform_origin.z)
             ),
         );
@@ -1185,6 +1181,13 @@ fn filters(list: &[Filter]) -> String {
         .join(" ")
 }
 
+fn definite(length: DefiniteLength) -> String {
+    match length {
+        DefiniteLength::Absolute(v) => num(v.to_points(REM_SIZE)),
+        DefiniteLength::Fraction(f) => format!("{}%", num(f.0 * 100.0)),
+    }
+}
+
 fn gradient(g: &Gradient) -> String {
     let at =
         |x: Percentage, y: Percentage| format!("at {}% {}%", num(x.0 * 100.0), num(y.0 * 100.0));
@@ -1206,10 +1209,18 @@ fn gradient(g: &Gradient) -> String {
                 "{} {} {}",
                 if circle { "circle" } else { "ellipse" },
                 match size {
-                    GradientSize::ClosestSide => "closest-side",
-                    GradientSize::ClosestCorner => "closest-corner",
-                    GradientSize::FarthestSide => "farthest-side",
-                    GradientSize::FarthestCorner => "farthest-corner",
+                    GradientSize::ClosestSide => "closest-side".to_owned(),
+                    GradientSize::ClosestCorner => "closest-corner".to_owned(),
+                    GradientSize::FarthestSide => "farthest-side".to_owned(),
+                    GradientSize::FarthestCorner => "farthest-corner".to_owned(),
+                    #[cfg(nsh_has_radial_radii)]
+                    GradientSize::Radii { x, y } => {
+                        if circle {
+                            definite(x)
+                        } else {
+                            format!("{} {}", definite(x), definite(y))
+                        }
+                    }
                 },
                 at(x, y)
             ),
