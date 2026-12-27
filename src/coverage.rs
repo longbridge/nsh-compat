@@ -591,9 +591,10 @@ fn claims(script: &str) -> impl Iterator<Item = (usize, &str)> {
 /// How many removals are verified at once. A run mostly waits (for the app
 /// to be quiet, for a text), minutes for the last cases of a long script:
 /// one run per core would add those waits up to hours, and all of them at
-/// once are thousands of threads. With this many the whole takes little
-/// longer than its longest run.
-const AT_ONCE: usize = 256;
+/// once are thousands of threads. This many leave room for a long run that
+/// starts late ([`tested`] only estimates the lengths), so the whole takes
+/// little longer than its longest run.
+const AT_ONCE: usize = 384;
 
 /// A prop, event or style key taken out of an app to see that a check of
 /// its script fails ([`verify`]). The claims of one app that take out the
@@ -714,9 +715,9 @@ fn tested(
             claimed.push((fixture, item, removal));
         }
     }
-    // A run ends at the first check that fails, so mostly just before the
-    // claim: the later that is in its script, the longer the run. The
-    // longest start first.
+    // A run ends at the first check that fails, mostly just before the
+    // claim, so the claim's line is an estimate of its length (a check far
+    // below it may be the first to fail). The longest start first.
     let mut order: Vec<_> = removals.into_iter().collect();
     order.sort_by_key(|&(_, line)| Reverse(line));
     let verified = side_by_side(&order, AT_ONCE, |(r, _)| verify(&fixtures[r.app], r));
