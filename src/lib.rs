@@ -363,6 +363,31 @@ fn build_apps(
     Ok(built.into_iter().map(Result::unwrap).collect())
 }
 
+/// What `run` makes of each of `items`, in their order. It takes them in
+/// that order too, `at_once` of them side by side.
+fn side_by_side<T: Sync, R: Send>(
+    items: &[T],
+    at_once: usize,
+    run: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<R>>> = Mutex::new(items.iter().map(|_| None).collect());
+    std::thread::scope(|s| {
+        for _ in 0..at_once.min(items.len()) {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(i) else { break };
+                    let result = run(item);
+                    results.lock().unwrap()[i] = Some(result);
+                }
+            });
+        }
+    });
+    let results = results.into_inner().unwrap();
+    results.into_iter().map(Option::unwrap).collect()
+}
+
 /// Runs the apps in `dirs` (each a build with its script), side by side;
 /// the failures, in the order of `dirs`.
 ///
@@ -375,28 +400,12 @@ fn run_apps(dirs: &[(String, PathBuf)]) -> Vec<String> {
     order.sort_by_key(|&i| {
         std::cmp::Reverse(std::fs::metadata(dirs[i].1.join("script.txt")).map_or(0, |m| m.len()))
     });
-    let workers = std::thread::available_parallelism()
-        .map_or(4, |n| n.get())
-        .min(dirs.len());
-    let next = AtomicUsize::new(0);
-    let results: Mutex<Vec<Option<Result<(), String>>>> = Mutex::new(vec![None; dirs.len()]);
-    std::thread::scope(|s| {
-        for _ in 0..workers {
-            s.spawn(|| {
-                while let Some(&i) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let result = run_app(&dirs[i].1);
-                    results.lock().unwrap()[i] = Some(result);
-                }
-            });
-        }
-    });
-    dirs.iter()
-        .zip(results.into_inner().unwrap())
-        .filter_map(|((name, _), result)| match result {
-            Some(Ok(())) => None,
-            Some(Err(e)) => Some(format!("{name}: {e}")),
-            None => Some(format!("{name}: did not run")),
-        })
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let mut results = side_by_side(&order, cores, |&i| (i, run_app(&dirs[i].1)));
+    results.sort_by_key(|&(i, _)| i);
+    results
+        .into_iter()
+        .filter_map(|(i, result)| Some(format!("{}: {}", dirs[i].0, result.err()?)))
         .collect()
 }
 
@@ -617,6 +626,22 @@ mod tests {
             none.contains("selects no app") && none.contains("case-core"),
             "{none}"
         );
+    }
+
+    /// The results are in the order of the items, and no more run at once
+    /// than asked for.
+    #[test]
+    fn side_by_side_keeps_the_order_and_the_bound() {
+        let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let items: Vec<usize> = (0..12).collect();
+        let results = side_by_side(&items, 3, |&i| {
+            most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            running.fetch_sub(1, Ordering::SeqCst);
+            i
+        });
+        assert_eq!(results, items);
+        assert!(most.into_inner() <= 3);
     }
 
     #[test]

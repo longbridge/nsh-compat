@@ -27,9 +27,9 @@
 //!   `InputStyle` and `ImageStyle`.
 //!
 //! A script claims the parts it checks with `covers <item>` steps, and the
-//! claims are verified ([`verify`]): the bundle uses the part (a
-//! component's prop: the component and the name), and a prop, event or
-//! style key renamed in the bundle makes a check of the script fail (any
+//! claims are verified: the bundle uses the part (a component's prop: the
+//! component and the name; [`removal`]), and a prop, event or style key
+//! renamed in the bundle makes a check of the script fail ([`verify`]; any
 //! step that checks: `expect`, `absent`, `tap`, `frame`, `origin`,
 //! `prop`, `noprop`, `style`, `nostyle`, `drawing`, `nodrawing`,
 //! `listens`, `log`), so the script sees what it does (the paint styles
@@ -53,13 +53,14 @@
 //! only through Tailwind classes is not counted.
 
 use std::{
-    collections::{BTreeSet, HashSet},
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::{Path, PathBuf},
 };
 
 use nsh_js::surface as rules;
 
-use super::{apps, text};
+use super::{apps, side_by_side, text};
 
 /// The interfaces of the style keys.
 const STYLES: &[&str] = &[
@@ -579,33 +580,67 @@ fn fixtures(root: &Path) -> Vec<Fixture> {
 }
 
 /// The parts of the API a script claims to check: its `covers <item>`
-/// steps.
-fn claims(script: &str) -> Vec<&str> {
+/// steps, each with its line.
+fn claims(script: &str) -> impl Iterator<Item = (usize, &str)> {
     script
         .lines()
-        .filter_map(|l| l.trim().strip_prefix("covers "))
-        .map(str::trim)
-        .collect()
+        .enumerate()
+        .filter_map(|(n, l)| Some((n, l.trim().strip_prefix("covers ")?.trim())))
 }
 
-/// Whether the claim that `fixture`'s script checks `item` holds, or why
-/// not. The bundle must use it; a prop, event or style key must also
-/// matter to the script: with it renamed in the bundle (so the runtime no
-/// longer knows it), a check of the script fails, with no error reported;
-/// a prop a component requires may make the app fail instead, as an app
-/// without it would. Exports and globals cannot be taken out without the
-/// app failing to link or throwing, so for them the use is what is
-/// verified.
-fn verify(fixture: &Fixture, item: &str, required: bool) -> Result<(), String> {
+/// How many removals are verified at once. A run mostly waits (for the app
+/// to be quiet, for a text), minutes for the last cases of a long script:
+/// one run per core would add those waits up to hours, and all of them at
+/// once are thousands of threads. With this many the whole takes little
+/// longer than its longest run.
+const AT_ONCE: usize = 256;
+
+/// A prop, event or style key taken out of an app to see that a check of
+/// its script fails ([`verify`]). The claims of one app that take out the
+/// same share its run.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Removal<'a> {
+    /// The app's index in [`fixtures`].
+    app: usize,
+    /// The key as the bundle writes it: `open` for `[props] Dialog.open`.
+    name: &'a str,
+    style: bool,
+    /// A component requires the prop.
+    required: bool,
+}
+
+/// What must be taken out of `fixture`, the `app`th, to verify that its
+/// script checks `item`, or why the claim does not hold. The bundle must
+/// use it; exports and globals cannot be taken out without the app failing
+/// to link or throwing, so for them the use is what is verified (`None`).
+fn removal<'a>(
+    app: usize,
+    fixture: &Fixture,
+    item: &'a str,
+    required: bool,
+) -> Result<Option<Removal<'a>>, String> {
     if !fixture.usage.covers(item) {
         return Err("its bundle does not use it".into());
     }
     let (section, name) = item.split_once(' ').unwrap();
     if !matches!(section, "[props]" | "[events]" | "[styles]") || name == "children" {
-        return Ok(());
+        return Ok(None);
     }
-    let name = name.rsplit('.').next().unwrap();
-    let code = without(&fixture.code, name, section == "[styles]");
+    Ok(Some(Removal {
+        app,
+        name: name.rsplit('.').next().unwrap(),
+        style: section == "[styles]",
+        required,
+    }))
+}
+
+/// Whether what `removal` takes out of `fixture` matters to its script, or
+/// why not: with it renamed in the bundle (so the runtime no longer knows
+/// it), a check of the script fails, with no error reported; a prop a
+/// component requires may make the app fail instead, as an app without it
+/// would.
+fn verify(fixture: &Fixture, removal: &Removal) -> Result<(), String> {
+    let code = without(&fixture.code, removal.name, removal.style);
     if code == fixture.code {
         return Err("its bundle names it only where it cannot be taken out".into());
     }
@@ -614,7 +649,7 @@ fn verify(fixture: &Fixture, item: &str, required: bool) -> Result<(), String> {
         Err(f) if f.check.is_some() && !f.errors => Ok(()),
         // The component cannot work without it: the app's failing is the
         // check.
-        Err(f) if required && f.errors => Ok(()),
+        Err(f) if removal.required && f.errors => Ok(()),
         Err(f) => Err(format!(
             "without it the app fails, but not at a check of the script: {}",
             f.message
@@ -663,35 +698,38 @@ fn tested(
 ) -> (BTreeSet<String>, BTreeSet<String>, String) {
     let (items, required) = items(runtime, types);
     let fixtures = fixtures(root);
-    let mut problems = String::new();
-    let claimed: Vec<(&Fixture, &str)> = fixtures
-        .iter()
-        .flat_map(|f| claims(&f.script).into_iter().map(move |c| (f, c)))
-        .collect();
-    // Each verification runs an app; they run side by side.
-    let (all, required) = (&items, &required);
-    let verified: Vec<Result<(), String>> = std::thread::scope(|s| {
-        let runs: Vec<_> = claimed
-            .iter()
-            .map(|&(f, item)| {
-                s.spawn(move || {
-                    if all.contains(item) {
-                        verify(f, item, required.contains(item))
-                    } else {
-                        Err("not a part of the API".into())
-                    }
-                })
-            })
-            .collect();
-        runs.into_iter().map(|r| r.join().unwrap()).collect()
-    });
+    let mut claimed = Vec::new();
+    // Each removal with the line of its first claim.
+    let mut removals = BTreeMap::new();
+    for (app, fixture) in fixtures.iter().enumerate() {
+        for (line, item) in claims(&fixture.script) {
+            let removal = if items.contains(item) {
+                removal(app, fixture, item, required.contains(item))
+            } else {
+                Err("not a part of the API".into())
+            };
+            if let Ok(Some(removal)) = removal {
+                removals.entry(removal).or_insert(line);
+            }
+            claimed.push((fixture, item, removal));
+        }
+    }
+    // A run ends at the first check that fails, so mostly just before the
+    // claim: the later that is in its script, the longer the run. The
+    // longest start first.
+    let mut order: Vec<_> = removals.into_iter().collect();
+    order.sort_by_key(|&(_, line)| Reverse(line));
+    let verified = side_by_side(&order, AT_ONCE, |(r, _)| verify(&fixtures[r.app], r));
+    let verified: BTreeMap<_, _> = order.iter().map(|(r, _)| r).zip(verified).collect();
     let mut tested = BTreeSet::new();
-    for ((f, item), result) in claimed.iter().zip(verified) {
-        match result {
+    let mut problems = String::new();
+    for (fixture, item, removal) in claimed {
+        let holds = removal.and_then(|r| r.map_or(Ok(()), |r| verified[&r].clone()));
+        match holds {
             Ok(()) => {
                 tested.insert(item.to_string());
             }
-            Err(e) => problems += &format!("{}: `covers {item}`: {e}\n", f.name),
+            Err(e) => problems += &format!("{}: `covers {item}`: {e}\n", fixture.name),
         }
     }
     (items, tested, problems)
@@ -827,5 +865,41 @@ fn usage_is_read() {
             "[props] testID",
             "[styles] color",
         ]
+    );
+}
+
+/// Each claim is judged by itself and reported in the script's order, also
+/// those that take the same out of the app and share its run.
+#[test]
+fn claims_that_share_a_run_are_judged_apart() {
+    let root = super::work_dir().join("claims");
+    let _ = std::fs::remove_dir_all(&root);
+    let app = root.join("case-popover");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(
+        app.join("bundle.js"),
+        "import{clone as a,component as b,template as c}from\"nsh:rt\";import{mount as d}from\"nsh\";\
+         import{Popover as e}from\"nsh/base\";const f=c([`text`,null,`Trigger`]),g=c([`text`,null,`Content`]);\
+         d(()=>b(e,{defaultOpen:!0,margin:8,get trigger(){return a(f)},get children(){return a(g)}}));",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("script.txt"),
+        "expect Content\n\
+         covers [props] Popover.defaultOpen\n\
+         covers [props] Popover.margin\n\
+         covers [props] Unknown.defaultOpen\n\
+         covers [props] Menu.defaultOpen\n\
+         covers [props] Popover.margin\n",
+    )
+    .unwrap();
+    let (_, tested, problems) = tested(&super::surface::runtime(), &super::surface::types(), &root);
+    assert_eq!(Vec::from_iter(tested), ["[props] Popover.defaultOpen"]);
+    assert_eq!(
+        problems,
+        "case-popover: `covers [props] Popover.margin`: the script passes without it: no step checks what it does\n\
+         case-popover: `covers [props] Unknown.defaultOpen`: not a part of the API\n\
+         case-popover: `covers [props] Menu.defaultOpen`: its bundle does not use it\n\
+         case-popover: `covers [props] Popover.margin`: the script passes without it: no step checks what it does\n"
     );
 }
