@@ -381,7 +381,9 @@ enum Tok<'a> {
     /// never (the names looked for have no escapes).
     Str(&'a str),
     Punct(u8),
-    /// A number, a regular expression or a template with substitutions.
+    /// The `${` opening a template substitution. An expression starts here.
+    Substitution,
+    /// A number, a regular expression or the end of a template with substitutions.
     Other,
 }
 
@@ -478,7 +480,7 @@ fn lex(src: &str) -> Vec<Tok<'_>> {
                 if template(&mut i, &mut braces) {
                     out.push(Tok::Str(&src[start..i - 1]));
                 } else {
-                    out.push(Tok::Other);
+                    out.push(Tok::Substitution);
                 }
             }
             b'{' => {
@@ -489,8 +491,11 @@ fn lex(src: &str) -> Vec<Tok<'_>> {
             b'}' => {
                 i += 1;
                 if braces.pop() == Some(true) {
-                    template(&mut i, &mut braces);
-                    out.push(Tok::Other);
+                    out.push(if template(&mut i, &mut braces) {
+                        Tok::Other
+                    } else {
+                        Tok::Substitution
+                    });
                 } else {
                     out.push(Tok::Punct(c));
                 }
@@ -538,7 +543,7 @@ fn is_key(toks: &[Tok], i: usize) -> bool {
 /// Whether a `/` after `prev` starts a regular expression (not a division).
 fn regex_may_follow(prev: Option<&Tok>) -> bool {
     match prev {
-        None => true,
+        None | Some(Tok::Substitution) => true,
         Some(Tok::Punct(c)) => !matches!(c, b')' | b']' | b'}'),
         Some(Tok::Ident(word)) => BEFORE_REGEX.contains(word),
         Some(_) => false,
@@ -768,6 +773,26 @@ pub(crate) fn check(runtime: &str, types: &[(String, String)], root: &Path) -> R
         Ok(())
     } else {
         Err(problems)
+    }
+}
+
+#[test]
+fn regex_at_the_start_of_a_template_substitution_keeps_later_keys_visible() {
+    for prefix in [
+        r"`Version: ${/^\d+\.\d+\.\d+/.test(version)}`",
+        r"`${name}: ${/* comment */ /[}/]hidden/.test(value)}`",
+        r"`outer ${`inner ${/hidden/.test(value)}`}` / 2",
+    ] {
+        let code =
+            format!("{prefix};open(`compat://orders/42`);let style={{accentColor:`#34c759`}}");
+        let mut usage = Usage::default();
+        usage.add(&code);
+        assert!(usage.covers("[styles] accentColor"), "{code}");
+        assert!(!usage.covers("[globals] hidden"), "{code}");
+        assert_eq!(
+            without(&code, "accentColor", true),
+            code.replace("accentColor:", "accentColor__untested:")
+        );
     }
 }
 
