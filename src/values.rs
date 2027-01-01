@@ -141,6 +141,8 @@ impl Mounted {
             | MountItem::ScrollBy { id, .. }
             | MountItem::Command { id, .. }
             | MountItem::Canvas { id, .. } => *id,
+            #[cfg(nsh_has_mouse_values)]
+            MountItem::MouseValues { id, .. } => *id,
             _ => return None,
         })
     }
@@ -1370,9 +1372,9 @@ fn values_are_written_as_apps_write_them() {
 /// - `stickyHeaderIndices` (lists): the sticky cells as the platform pins
 ///   them, `start=<n> end=<n>` each (content points along the main axis,
 ///   `end` `Infinity` for the last), in the core's order;
-/// - `scrollValue`, `pullValue`, `pan` (`{ x?, y? }`), `pinch`
+/// - `scrollValue`, `pullValue`, `mouse` and `pan` (`{ x?, y? }`), `pinch`
 ///   (`{ scale? }`), `rotation` (`{ angle? }`): the animated values the
-///   scroll offset, the pull past the top and the gestures drive, each
+///   scroll offset, the pull past the top, the mouse and gestures drive, each
 ///   written as the value it was created with (so a script tells them
 ///   apart);
 /// - `selectedRange` (inputs): the selection the platform was last told
@@ -1391,6 +1393,8 @@ struct Later {
     /// `pan.x`, `pan.y`, `pinch.scale`, `rotation.angle`, by animated
     /// node.
     gestures: Option<[Option<nsh_core::animation::NodeId>; 4]>,
+    #[cfg(nsh_has_mouse_values)]
+    mouse: [Option<nsh_core::animation::NodeId>; 2],
     scroll_value: Option<nsh_core::animation::NodeId>,
     pull_value: Option<nsh_core::animation::NodeId>,
     status_bar: Option<nsh_core::StatusBarConfig>,
@@ -1418,6 +1422,8 @@ impl Later {
             MountItem::Gestures { values, .. } => {
                 self.gestures = Some([values.pan_x, values.pan_y, values.pinch, values.rotation]);
             }
+            #[cfg(nsh_has_mouse_values)]
+            MountItem::MouseValues { x, y, .. } => self.mouse = [*x, *y],
             MountItem::ScrollConfig {
                 scroll_value,
                 pull_value,
@@ -1471,13 +1477,18 @@ impl Later {
             o.opt("end", Some(end.to_string()));
             out.put("selectedRange", o.done());
         }
-        if let Some([x, y, scale, angle]) = self.gestures {
-            let mut o = Object::default();
-            o.opt("x", animated(x));
-            o.opt("y", animated(y));
+        let mut axes = |name, [x, y]: [Option<nsh_core::animation::NodeId>; 2]| {
             if x.is_some() || y.is_some() {
-                out.put("pan", o.done());
+                let mut o = Object::default();
+                o.opt("x", animated(x));
+                o.opt("y", animated(y));
+                out.put(name, o.done());
             }
+        };
+        #[cfg(nsh_has_mouse_values)]
+        axes("mouse", self.mouse);
+        if let Some([x, y, scale, angle]) = self.gestures {
+            axes("pan", [x, y]);
             if scale.is_some() {
                 let mut o = Object::default();
                 o.opt("scale", animated(scale));
@@ -1721,6 +1732,41 @@ pub(crate) fn animated(item: Option<&MountItem>) {
         }
         Some(_) => {}
     });
+}
+
+#[cfg(nsh_has_mouse_values)]
+#[test]
+fn mouse_values_replace_both_axes_without_changing_pan() {
+    use nsh_core::animation::AnimationOp;
+
+    animated(None);
+    for (node, value) in [(2, 14.0), (3, 26.0), (4, 33.0)] {
+        animated(Some(&MountItem::Animation(AnimationOp::CreateValue {
+            node,
+            value,
+        })));
+    }
+    let mut view = Mounted::default();
+    view.apply(&MountItem::Gestures {
+        id: 1,
+        values: nsh_core::GestureValues {
+            pan_y: Some(4),
+            ..Default::default()
+        },
+    });
+    for (x, y, expected) in [
+        (Some(2), Some(3), Some("x=14 y=26")),
+        (Some(2), None, Some("x=14")),
+        (None, Some(3), Some("y=26")),
+        (None, None, None),
+    ] {
+        let item = MountItem::MouseValues { id: 1, x, y };
+        assert_eq!(Mounted::target(&item), Some(1));
+        view.apply(&item);
+        let props = view.props();
+        assert_eq!(props.get("mouse").map(String::as_str), expected);
+        assert_eq!(props["pan"], "y=33");
+    }
 }
 
 #[cfg(nsh_has_macos_backdrop)]
