@@ -171,6 +171,14 @@ const LOGICAL_CORNERS: Sides = Sides {
     ],
 };
 
+#[cfg(nsh_has_corner_shape)]
+const CORNER_SHAPES: Sides = Sides {
+    all: None,
+    vertical: None,
+    horizontal: None,
+    each: crate::values::CORNER_SHAPE_KEYS,
+};
+
 /// A number as CSS writes it (`16`, `0.5`, `-4`): points as numbers,
 /// angles in degrees.
 pub(super) fn num(v: impl Num) -> String {
@@ -618,6 +626,22 @@ fn view(out: &mut Decls, style: &Style, default: &Style) {
         &d.continuous_corners,
         |c| if *c { "continuous" } else { "circular" }.into(),
     );
+    #[cfg(nsh_has_corner_shape)]
+    {
+        let shapes = |v: &nsh_core::ViewStyle| {
+            v.corner_shape()
+                .to_array()
+                .map(|s| crate::values::corner_shape(&s))
+        };
+        if v.corner_shape() != d.corner_shape() {
+            let (values, defaults) = (shapes(v), shapes(d));
+            if values.iter().all(|s| *s == values[0]) && (0..4).all(|i| values[i] != defaults[i]) {
+                out.push("cornerShape", values[0].clone());
+            } else {
+                out.sides(&CORNER_SHAPES, values, defaults);
+            }
+        }
+    }
     let widths =
         |b: &nsh_core::geometry::Edges<Points>| [b.top, b.right, b.bottom, b.left].map(num);
     out.sides(

@@ -4,6 +4,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_macos_backdrop)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_windows_backdrop)");
+    println!("cargo:rustc-check-cfg=cfg(nsh_has_corner_shape)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_glass_tint)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_glass_interactive)");
     println!("cargo:rustc-check-cfg=cfg(nsh_has_accent_color)");
@@ -108,6 +109,22 @@ fn main() {
         .any(|spec| spec.name == "zoomable" && spec.on & nsh_core::js::host::on::WEBVIEW != 0)
     {
         println!("cargo:rustc-cfg=nsh_has_webview_zoomable");
+    }
+    // The scalar cornerShape API predates Corners<CornerShape>. Only the
+    // four physical longhands establish that the per-corner API is present.
+    if [
+        "cornerTopLeftShape",
+        "cornerTopRightShape",
+        "cornerBottomRightShape",
+        "cornerBottomLeftShape",
+    ]
+    .iter()
+    .all(|key| {
+        Style::default()
+            .set(key, StyleValue::Str("superellipse(2)"))
+            .is_ok()
+    }) {
+        println!("cargo:rustc-cfg=nsh_has_corner_shape");
     }
     if Style::default()
         .set("glassTintColor", StyleValue::Str("#ff0000"))

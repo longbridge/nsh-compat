@@ -576,6 +576,14 @@ impl Mounted {
             }
             .into(),
         );
+        #[cfg(nsh_has_corner_shape)]
+        {
+            let shapes = s.corner_shape().to_array();
+            out.put("cornerShape", corner_shapes(&s.corner_shape()));
+            for (key, shape) in CORNER_SHAPE_KEYS.into_iter().zip(&shapes) {
+                out.put(key, corner_shape(shape));
+            }
+        }
         let b = s.borders;
         let widths = b.widths.to_array();
         for (i, side) in ["Top", "Right", "Bottom", "Left"].into_iter().enumerate() {
@@ -1103,6 +1111,50 @@ fn bezier(e: [f32; 4]) -> String {
         num(e[2]),
         num(e[3])
     )
+}
+
+/// One spelling per shape, including the two limits. Other K values use
+/// their shortest round-trippable spelling, so nearby curves stay distinct.
+#[cfg(nsh_has_corner_shape)]
+pub(crate) fn corner_shape(shape: &nsh_core::CornerShape) -> String {
+    use nsh_core::CornerShape as Shape;
+    for (value, name) in [
+        (Shape::ROUND, "round"),
+        (Shape::SQUIRCLE, "squircle"),
+        (Shape::SQUARE, "square"),
+        (Shape::BEVEL, "bevel"),
+        (Shape::SCOOP, "scoop"),
+        (Shape::NOTCH, "notch"),
+    ] {
+        if *shape == value {
+            return name.into();
+        }
+    }
+    format!("superellipse({})", shape.exponent())
+}
+
+#[cfg(nsh_has_corner_shape)]
+pub(crate) const CORNER_SHAPE_KEYS: [&str; 4] = [
+    "cornerTopLeftShape",
+    "cornerTopRightShape",
+    "cornerBottomRightShape",
+    "cornerBottomLeftShape",
+];
+
+/// CSS shorthand order is TL TR BR BL; the third value repeats TR at BL.
+#[cfg(nsh_has_corner_shape)]
+pub(crate) fn corner_shapes(shapes: &nsh_core::geometry::Corners<nsh_core::CornerShape>) -> String {
+    let values = shapes.to_array().map(|shape| corner_shape(&shape));
+    let count = if values[1] != values[3] {
+        4
+    } else if values[0] != values[2] {
+        3
+    } else if values[0] != values[1] {
+        2
+    } else {
+        1
+    };
+    values[..count].join(" ")
 }
 
 fn border_style(s: BorderStyle) -> &'static str {
@@ -1763,6 +1815,119 @@ fn windows_backdrop_values_set_and_clear() {
     assert!(!view.props().contains_key(key("macos.backdrop")));
     view.style.as_mut().unwrap().windows_backdrop = None;
     assert!(!view.props().contains_key(key("windows.backdrop")));
+}
+
+#[cfg(nsh_has_corner_shape)]
+#[test]
+fn corner_shapes_keep_custom_parameters_and_reset() {
+    use nsh_core::CornerShape as Shape;
+    let mut view = Mounted::default();
+    assert_eq!(view.styles(None)["cornerShape"], "round");
+    view.style = Some(Box::default());
+    for (shape, expected) in [
+        (Shape::SQUIRCLE, "squircle"),
+        (Shape::SQUARE, "square"),
+        (Shape::NOTCH, "notch"),
+        (Shape::SCOOP, "scoop"),
+        (Shape::BEVEL, "bevel"),
+        (Shape::superellipse(-1.75).unwrap(), "superellipse(-1.75)"),
+        (Shape::ROUND, "round"),
+    ] {
+        view.style.as_mut().unwrap().set_corner_shape(shape);
+        assert_eq!(view.styles(None)["cornerShape"], expected);
+        for key in CORNER_SHAPE_KEYS {
+            assert_eq!(view.styles(None)[key], expected);
+        }
+    }
+}
+
+#[cfg(nsh_has_corner_shape)]
+#[test]
+fn corner_shapes_use_css_shorthand_and_physical_order() {
+    use nsh_core::{CornerShape as Shape, Style, StyleValue, geometry::Corners};
+    let mut view = Mounted::default();
+    for value in [
+        "squircle",
+        "squircle round",
+        "squircle round bevel",
+        "squircle round bevel notch",
+        "superellipse(-1.75) round superellipse(3.125) notch",
+    ] {
+        let mut style = Style::default();
+        style.set("cornerShape", StyleValue::Str(value)).unwrap();
+        view.style = Some(Box::new(style.view));
+        let out = view.styles(None);
+        assert_eq!(out["cornerShape"], value);
+        let shapes = view.style.as_ref().unwrap().corner_shape().to_array();
+        for (key, shape) in CORNER_SHAPE_KEYS.into_iter().zip(&shapes) {
+            assert_eq!(out[key], corner_shape(shape));
+        }
+        let mut roundtrip = Style::default();
+        roundtrip
+            .set("cornerShape", StyleValue::Str(&out["cornerShape"]))
+            .unwrap();
+        assert_eq!(roundtrip.view.corner_shape().to_array(), shapes);
+    }
+    for (value, expected) in [
+        ("round round round round", "round"),
+        ("squircle round squircle round", "squircle round"),
+        ("squircle round bevel round", "squircle round bevel"),
+        ("squircle round squircle", "squircle round"),
+    ] {
+        let mut style = Style::default();
+        style.set("cornerShape", StyleValue::Str(value)).unwrap();
+        view.style = Some(Box::new(style.view));
+        assert_eq!(view.styles(None)["cornerShape"], expected);
+    }
+    let mut style = Style::default();
+    for (key, value) in CORNER_SHAPE_KEYS
+        .into_iter()
+        .zip(["squircle", "bevel", "scoop", "notch"])
+    {
+        style.set(key, StyleValue::Str(value)).unwrap();
+    }
+    view.style = Some(Box::new(style.view.clone()));
+    assert_eq!(
+        view.styles(None)["cornerShape"],
+        "squircle bevel scoop notch"
+    );
+    for key in CORNER_SHAPE_KEYS {
+        let before = style.view.corner_shape().to_array();
+        style.set(key, StyleValue::Str("round")).unwrap();
+        view.style = Some(Box::new(style.view.clone()));
+        assert_eq!(view.styles(None)[key], "round");
+        for (other, shape) in CORNER_SHAPE_KEYS.into_iter().zip(before) {
+            if other != key {
+                assert_eq!(view.styles(None)[other], corner_shape(&shape));
+            }
+        }
+    }
+    assert_eq!(view.styles(None)["cornerShape"], "round");
+    view.style.as_mut().unwrap().set_corner_shape(Corners {
+        top_left: Shape::SQUIRCLE,
+        top_right: Shape::ROUND,
+        bottom_right: Shape::SQUIRCLE,
+        bottom_left: Shape::ROUND,
+    });
+    assert_eq!(view.styles(None)["cornerShape"], "squircle round");
+    view.style.as_mut().unwrap().set_corner_shape(Shape::ROUND);
+    assert_eq!(view.styles(None)["cornerShape"], "round");
+    for key in CORNER_SHAPE_KEYS {
+        assert_eq!(view.styles(None)[key], "round");
+    }
+    view.style.as_mut().unwrap().set_corner_shape(Shape::SQUARE);
+    view.style.as_mut().unwrap().continuous_corners = true;
+    assert_eq!(view.styles(None)["borderCurve"], "continuous");
+    assert_eq!(view.styles(None)["cornerShape"], "round");
+    for key in CORNER_SHAPE_KEYS {
+        assert_eq!(view.styles(None)[key], "round");
+    }
+    view.style
+        .as_mut()
+        .unwrap()
+        .set_corner_shape(Shape::SQUIRCLE);
+    assert_eq!(view.styles(None)["borderCurve"], "circular");
+    assert_eq!(view.styles(None)["cornerShape"], "squircle");
 }
 
 #[cfg(nsh_has_glass_tint)]

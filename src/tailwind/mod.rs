@@ -247,6 +247,16 @@ impl Resolver {
 
     /// The style and props `list` gives at `place`.
     fn resolve(&self, list: &ClassList, place: &Place) -> (Style, ClassProps) {
+        self.resolve_from(list, place, Style::default())
+    }
+
+    /// Apply to a non-default style as well, to observe explicit resets.
+    fn resolve_from(
+        &self,
+        list: &ClassList,
+        place: &Place,
+        mut style: Style,
+    ) -> (Style, ClassProps) {
         let group = |name: &str| match place.group {
             Some((g, bits)) if g == name => bits,
             _ => 0,
@@ -262,16 +272,71 @@ impl Resolver {
             position: place.position,
             group: &group,
         };
-        let mut style = Style::default();
         let mut props = ClassProps::default();
         list.apply(&cx, &self.theme, &mut style, &mut props, |_| {});
         (style, props)
     }
 
+    /// A diff against round corners alone misses a class that explicitly
+    /// resets a corner. Apply just these utilities over a non-default seed
+    /// to distinguish a reset from a corner the class leaves alone.
+    #[cfg(nsh_has_corner_shape)]
+    fn corner_defaults(
+        &self,
+        class: &str,
+        list: &ClassList,
+        place: &Place,
+        style: &Style,
+    ) -> Option<Style> {
+        use nsh_core::CornerShape;
+        if style.view.continuous_corners {
+            return None;
+        }
+        let mut utilities = class
+            .split_whitespace()
+            .map(|c| c.rsplit(':').next().unwrap().trim_matches('!'));
+        if utilities.clone().any(|c| c.starts_with("corner-")) {
+            let mut seed = Style::default();
+            seed.view.set_corner_shape(CornerShape::SQUARE);
+            let (probe, _) = self.resolve_from(list, place, seed);
+            let actual = style.view.corner_shape().to_array();
+            let probed = probe.view.corner_shape().to_array();
+            let mut comparison = self.default.view.corner_shape().to_array();
+            for i in 0..4 {
+                if actual[i].is_round() && probed[i].is_round() {
+                    comparison[i] = CornerShape::SQUARE;
+                }
+            }
+            let mut default = self.default.clone();
+            default.view.set_corner_shape(comparison);
+            return Some(default);
+        }
+        if utilities.any(|c| c == "border-circular") {
+            let mut seed = Style::default();
+            seed.view.continuous_corners = true;
+            let (probe, _) = self.resolve_from(list, place, seed);
+            if !probe.view.continuous_corners {
+                let mut default = self.default.clone();
+                default.view.continuous_corners = true;
+                return Some(default);
+            }
+        }
+        None
+    }
+
     /// What `list` sets at `place`, as apps write it.
-    fn style(&self, list: &ClassList, place: &Place) -> String {
+    fn style(&self, class: &str, list: &ClassList, place: &Place) -> String {
         let (style, props) = self.resolve(list, place);
-        let decls = style::decls(&style, &props, &self.default);
+        #[cfg(nsh_has_corner_shape)]
+        let comparison = self.corner_defaults(class, list, place, &style);
+        #[cfg(nsh_has_corner_shape)]
+        let default = comparison.as_ref().unwrap_or(&self.default);
+        #[cfg(not(nsh_has_corner_shape))]
+        let default = {
+            let _ = class;
+            &self.default
+        };
+        let decls = style::decls(&style, &props, default);
         if decls.is_empty() {
             "-".into()
         } else {
@@ -298,10 +363,10 @@ impl Resolver {
     /// The record's line of `class` (without the class).
     fn line(&self, class: &str, list: &ClassList) -> String {
         let places = self.places_of(class, list);
-        let base = self.style(list, places[0]);
+        let base = self.style(class, list, places[0]);
         let mut line = base.clone();
         for place in &places[1..] {
-            let s = self.style(list, place);
+            let s = self.style(class, list, place);
             if s != base {
                 let _ = write!(line, " | {}: {s}", place.label);
             }
@@ -333,6 +398,31 @@ impl Resolver {
 /// An enumerated class: the utility (`p`, `-m`) and the value it was made
 /// of, when it was made of one.
 type Enumerated = BTreeMap<String, Option<(String, String)>>;
+
+#[cfg(nsh_has_corner_shape)]
+const CORNER_PREFIXES: &[&str] = &[
+    "corner",
+    "corner-tl",
+    "corner-tr",
+    "corner-br",
+    "corner-bl",
+    "corner-t",
+    "corner-r",
+    "corner-b",
+    "corner-l",
+];
+#[cfg(nsh_has_corner_shape)]
+const CORNER_VALUES: &[&str] = &[
+    "round",
+    "squircle",
+    "square",
+    "bevel",
+    "scoop",
+    "notch",
+    "[squircle]",
+    "[superellipse(2)]",
+    "[superellipse(-1.75)]",
+];
 
 /// The classes the record holds.
 fn classes(resolver: &Resolver) -> Enumerated {
@@ -477,6 +567,30 @@ fn classes(resolver: &Resolver) -> Enumerated {
         "group/item",
     ] {
         try_class(c.into(), None);
+    }
+    #[cfg(nsh_has_corner_shape)]
+    {
+        // Directional utilities may be composed in the resolver rather
+        // than appear as whole literals in PREFIXES. Keep every direction.
+        for &prefix in CORNER_PREFIXES {
+            for &value in CORNER_VALUES {
+                let class = format!("{prefix}-{value}");
+                try_class(class.clone(), Some((prefix, value)));
+                try_class(format!("!{class}"), None);
+                try_class(format!("{class}!"), None);
+            }
+        }
+        for class in [
+            "border-continuous",
+            "border-circular",
+            "corner-[squircle_round]",
+            "corner-[round_notch_bevel]",
+            "corner-[squircle_round_notch_bevel]",
+        ] {
+            try_class(class.into(), None);
+            try_class(format!("!{class}"), None);
+            try_class(format!("{class}!"), None);
+        }
     }
     out
 }
@@ -1259,11 +1373,153 @@ fn tailwind_record_resolves() {
         line("dark:p-4")
     );
     assert!(!lines.contains_key("p-nope"));
+    #[cfg(nsh_has_corner_shape)]
+    {
+        for &prefix in CORNER_PREFIXES {
+            for &value in CORNER_VALUES {
+                let class = format!("{prefix}-{value}");
+                assert_ne!(line(&class), "-", "{class}");
+                assert_eq!(line(&format!("!{class}")), line(&class));
+                assert_eq!(line(&format!("{class}!")), line(&class));
+            }
+        }
+        assert_eq!(line("corner-round"), "cornerShape: round");
+        assert_eq!(
+            line("corner-[squircle_round]"),
+            "cornerTopLeftShape: squircle; cornerTopRightShape: round; cornerBottomRightShape: squircle; cornerBottomLeftShape: round"
+        );
+        assert_eq!(line("corner-squircle"), "cornerShape: squircle");
+        assert_eq!(line("corner-[superellipse(2)]"), line("corner-squircle"));
+        assert_eq!(line("border-continuous"), "borderCurve: continuous");
+        assert_eq!(line("border-circular"), "borderCurve: circular");
+    }
     // Every recorded class resolves to its line.
     let resolver = Resolver::new();
     for (class, l) in &lines {
         assert_eq!(resolver.resolve_line(class).as_ref(), Some(l), "{class}");
     }
+}
+
+#[cfg(nsh_has_corner_shape)]
+#[test]
+fn corner_utilities_resolve_physical_corners_and_resets() {
+    use nsh_core::CornerShape as Shape;
+    let resolver = Resolver::new();
+    let place = &resolver.places[0];
+    assert_eq!(Shape::SQUIRCLE.exponent(), 2.0);
+    for (prefix, mask) in [
+        ("corner", [true, true, true, true]),
+        ("corner-tl", [true, false, false, false]),
+        ("corner-tr", [false, true, false, false]),
+        ("corner-br", [false, false, true, false]),
+        ("corner-bl", [false, false, false, true]),
+        ("corner-t", [true, true, false, false]),
+        ("corner-r", [false, true, true, false]),
+        ("corner-b", [false, false, true, true]),
+        ("corner-l", [true, false, false, true]),
+    ] {
+        for (value, shape) in [
+            ("round", Shape::ROUND),
+            ("squircle", Shape::SQUIRCLE),
+            ("square", Shape::SQUARE),
+            ("bevel", Shape::BEVEL),
+            ("scoop", Shape::SCOOP),
+            ("notch", Shape::NOTCH),
+            ("[round]", Shape::ROUND),
+            ("[squircle]", Shape::SQUIRCLE),
+            ("[superellipse(0)]", Shape::BEVEL),
+            ("[superellipse(1)]", Shape::ROUND),
+            ("[superellipse(2)]", Shape::SQUIRCLE),
+            ("[superellipse(0.5)]", Shape::superellipse(0.5).unwrap()),
+            ("[superellipse(-1.75)]", Shape::superellipse(-1.75).unwrap()),
+            ("[superellipse(3.125)]", Shape::superellipse(3.125).unwrap()),
+        ] {
+            let class = format!("{prefix}-{value}");
+            let list = resolver.known(&class).unwrap();
+            let (style, _) = resolver.resolve(&list, place);
+            let expected = mask.map(|set| if set { shape } else { Shape::ROUND });
+            assert_eq!(style.view.corner_shape().to_array(), expected, "{class}");
+            assert!(!style.view.continuous_corners, "{class}");
+            let mut seed = Style::default();
+            seed.view.set_corner_shape(Shape::NOTCH);
+            let (reset, _) = resolver.resolve_from(&list, place, seed);
+            assert_eq!(
+                reset.view.corner_shape().to_array(),
+                mask.map(|set| if set { shape } else { Shape::NOTCH }),
+                "{class} resets only its own corners"
+            );
+            let mut continuous = Style::default();
+            continuous.view.continuous_corners = true;
+            let (reset, _) = resolver.resolve_from(&list, place, continuous);
+            assert!(!reset.view.continuous_corners, "{class} resets borderCurve");
+            assert_eq!(reset.view.corner_shape().to_array(), expected, "{class}");
+            let expected_line = if mask.iter().all(|set| *set) {
+                format!("cornerShape: {}", crate::values::corner_shape(&shape))
+            } else {
+                crate::values::CORNER_SHAPE_KEYS
+                    .iter()
+                    .zip(mask)
+                    .filter(|(_, set)| *set)
+                    .map(|(key, _)| format!("{key}: {}", crate::values::corner_shape(&shape)))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            };
+            assert_eq!(
+                resolver.style(&class, &list, place),
+                expected_line,
+                "{class}"
+            );
+        }
+    }
+    for important in ["!corner-tl-round", "corner-tl-round!"] {
+        for classes in [
+            format!("corner-squircle {important}"),
+            format!("{important} corner-squircle"),
+        ] {
+            let list = resolver.known(&classes).unwrap();
+            let (style, _) = resolver.resolve(&list, place);
+            assert_eq!(
+                style.view.corner_shape().to_array(),
+                [
+                    Shape::ROUND,
+                    Shape::SQUIRCLE,
+                    Shape::SQUIRCLE,
+                    Shape::SQUIRCLE,
+                ],
+                "{classes}"
+            );
+        }
+    }
+    for important in ["!corner-round", "corner-round!"] {
+        let classes = format!("{important} corner-tl-notch corner-br-scoop");
+        let list = resolver.known(&classes).unwrap();
+        let (style, _) = resolver.resolve(&list, place);
+        assert_eq!(
+            style.view.corner_shape().to_array(),
+            [Shape::ROUND; 4],
+            "{classes}"
+        );
+        assert_eq!(resolver.style(&classes, &list, place), "cornerShape: round");
+    }
+    for important in ["!border-circular", "border-circular!"] {
+        let classes = format!("{important} border-continuous");
+        let list = resolver.known(&classes).unwrap();
+        let (style, _) = resolver.resolve(&list, place);
+        assert!(!style.view.continuous_corners, "{classes}");
+        assert_eq!(
+            resolver.style(&classes, &list, place),
+            "borderCurve: circular"
+        );
+    }
+    let list = resolver.known("border-continuous").unwrap();
+    let (style, _) = resolver.resolve(&list, place);
+    assert!(style.view.continuous_corners);
+    assert_eq!(style.view.corner_shape().to_array(), [Shape::ROUND; 4]);
+    assert_eq!(
+        resolver.style("border-continuous", &list, place),
+        "borderCurve: continuous"
+    );
+    assert_eq!(resolver.resolve_line("p-4").as_deref(), Some("padding: 16"));
 }
 
 /// The record misses nothing a class does: two classes it writes alike
@@ -1303,7 +1559,7 @@ fn tailwind_record_is_faithful() {
             let (style, props) = resolver.resolve(&list, place);
             let debug = zero(&format!("{style:?} {props:?}"));
             let set = debug != empty;
-            let written = resolver.style(&list, place);
+            let written = resolver.style(class, &list, place);
             assert!(
                 !set || written != "-",
                 "{class} at {}: sets {debug} and writes nothing",
