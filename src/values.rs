@@ -262,6 +262,10 @@ impl Mounted {
         if let Some(v) = p.window_resize {
             out.put("windowResize", v.js_name().into());
         }
+        #[cfg(nsh_has_file_drop_effect)]
+        if let Some(v) = p.file_drop_effect {
+            out.put("fileDropEffect", v.js_name().into());
+        }
         if let Some(v) = p.focusable {
             out.put("focusable", v.to_string());
         }
