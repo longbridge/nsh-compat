@@ -110,10 +110,20 @@ fn main() {
     {
         println!("cargo:rustc-cfg=nsh_has_webview_zoomable");
     }
-    if Style::default()
-        .set("cornerShape", StyleValue::Str("superellipse(2)"))
-        .is_ok()
-    {
+    // The scalar cornerShape API predates Corners<CornerShape>. Only the
+    // four physical longhands establish that the per-corner API is present.
+    if [
+        "cornerTopLeftShape",
+        "cornerTopRightShape",
+        "cornerBottomRightShape",
+        "cornerBottomLeftShape",
+    ]
+    .iter()
+    .all(|key| {
+        Style::default()
+            .set(key, StyleValue::Str("superellipse(2)"))
+            .is_ok()
+    }) {
         println!("cargo:rustc-cfg=nsh_has_corner_shape");
     }
     if Style::default()
